@@ -5,11 +5,11 @@
 # Retrieves garbage pickup schedules and updates a Domoticz Text device.
 
 """
-<plugin key="GarbageCalendar" name="Garbage Calendar" author="MadPatrick" version="1.4.0"
+<plugin key="GarbageCalendar" name="Garbage Calendar" author="MadPatrick" version="1.4.1"
     externallink="https://github.com/MadPatrick/Domoticz_Garbage">
     <description>
         <h2>Garbage Calendar</h2>
-        <p><strong>Version:</strong> 1.4.0</p>
+        <p><strong>Version:</strong> 1.4.1</p>
         <p>Retrieves your waste collection calendar and displays the upcoming collection dates in a Domoticz text device.</p>
         <h3>Configuration</h3>
         <p>Choose the <strong>Provider</strong> that matches your municipality. The <strong>Extra</strong> field's meaning depends on the selected provider:</p>
@@ -2109,14 +2109,6 @@ class BasePlugin:
                     date_str = format_date(r['date'])
                 display_type = apply_type_alias(r['type'])
 
-                # Calendar icon on the left; date and waste type on the right.
-                icon_part = "<span>&#128197;</span>"
-                date_cell = (
-                    "<span style='color:#969696;font-weight:bold;'>"
-                    f"{date_str}"
-                    "</span>"
-                )
-
                 # Coloured label only: the Domoticz dashboard strips <img>
                 # tags from a Text device, so provider icons can't be shown.
                 icon_cell = WASTE_ICONS.get(
@@ -2124,26 +2116,28 @@ class BasePlugin:
                     f"<span style='color:#999;'>{display_type}</span>"
                 )
 
-                # One row per pickup: icon pinned left, text pinned right.
-                # The waste type gets a fixed-width column so the dates line up.
+                # One compact, left-aligned row per pickup: icon, date and
+                # waste type sit close together. The date gets a fixed-width
+                # column so the waste types line up; nowrap keeps the icon
+                # and the date on one line on narrow phone screens.
                 lines.append(
-                    "<div style='display:flex;align-items:center;"
-                    "justify-content:space-between;white-space:nowrap;'>"
-                    f"{icon_part}"
-                    "<span>"
-                    f"{date_cell}"
-                    "<span style='display:inline-block;min-width:5.5em;"
-                    f"text-align:right;'>{icon_cell}</span>"
+                    "<div style='white-space:nowrap;text-align:left;'>"
+                    "<span>&#128197;&nbsp;</span>"
+                    "<span style='display:inline-block;min-width:6.5em;"
+                    "color:#969696;font-weight:bold;'>"
+                    f"{date_str}"
                     "</span>"
+                    f"{icon_cell}"
                     "</div>"
                 )
 
-            # One block for the whole list. It fills the right-aligned value
-            # cell of the mobile dashboard, so the icon really sits on the left.
-            # overflow:hidden keeps it next to the floated device image on the
-            # Devices page instead of letting the last lines slide under it.
+            # One block for the whole list. overflow:hidden keeps it next to
+            # the floated device image on the Devices page instead of letting
+            # the last lines slide under it. text-align:left overrides the
+            # right-aligned value cell of the mobile dashboard.
             text = (
-                "<div style='display:block;overflow:hidden;line-height:1.5;'>"
+                "<div style='display:block;overflow:hidden;"
+                "text-align:left;line-height:1.5;'>"
                 + ''.join(lines)
                 + "</div>"
             )
