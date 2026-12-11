@@ -5,11 +5,11 @@
 # Retrieves garbage pickup schedules and updates a Domoticz Text device.
 
 """
-<plugin key="GarbageCalendar" name="Garbage Calendar" author="MadPatrick" version="1.3.0"
+<plugin key="GarbageCalendar" name="Garbage Calendar" author="MadPatrick" version="1.3.1"
     externallink="https://github.com/MadPatrick/Domoticz_Garbage">
     <description>
         <h2>Garbage Calendar</h2>
-        <p><strong>Version:</strong> 1.3.0</p>
+        <p><strong>Version:</strong> 1.3.1</p>
         <p>Retrieves your waste collection calendar and displays the upcoming collection dates in a Domoticz text device.</p>
         <h3>Configuration</h3>
         <p>Choose the <strong>Provider</strong> that matches your municipality. The <strong>Extra</strong> field's meaning depends on the selected provider:</p>
@@ -563,6 +563,7 @@ class GarbageModule:
             log_fn = self._log
         today = datetime.date.today()
         results: List[Dict] = []
+        seen = set()
         for year in [today.year, today.year + 1]:
             url = url_for_year(year)
             log_fn(f'GET {redact_url(url)}')
@@ -575,7 +576,16 @@ class GarbageModule:
             except json.JSONDecodeError as e:
                 self._error(f'JSON error in calendar for {year}: {e}')
                 continue
-            results.extend(parse_records(parsed, today))
+            # Some providers (e.g. HVC Groep) also return the first weeks
+            # of the next year in this year's calendar, and the last weeks
+            # of this year in next year's calendar. Skip entries that were
+            # already collected so they don't show up twice.
+            for entry in parse_records(parsed, today):
+                key = (entry.get('type', '').strip().lower(), entry.get('date'))
+                if key in seen:
+                    continue
+                seen.add(key)
+                results.append(entry)
             if len(results) >= max_results:
                 break
         results.sort(key=lambda x: x['date'])
