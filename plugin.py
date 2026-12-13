@@ -5,11 +5,11 @@
 # Retrieves garbage pickup schedules and updates a Domoticz Text device.
 
 """
-<plugin key="GarbageCalendar" name="Garbage Calendar" author="MadPatrick" version="1.4.0"
+<plugin key="GarbageCalendar" name="Garbage Calendar" author="MadPatrick" version="1.4.2"
     externallink="https://github.com/MadPatrick/Domoticz_Garbage">
     <description>
         <h2>Garbage Calendar</h2>
-        <p><strong>Version:</strong> 1.4.0</p>
+        <p><strong>Version:</strong> 1.4.2</p>
         <p>Retrieves your waste collection calendar and displays the upcoming collection dates in a Domoticz text device.</p>
         <h3>Configuration</h3>
         <p>Choose the <strong>Provider</strong> that matches your municipality. The <strong>Extra</strong> field's meaning depends on the selected provider:</p>
@@ -2119,8 +2119,6 @@ class BasePlugin:
                     date_str = format_date(r['date'])
                 display_type = apply_type_alias(r['type'])
 
-                # Calendar icon on the left; date and waste type on the right.
-                icon_part = "<span>&#128197;</span>"
                 date_cell = (
                     "<span style='color:#969696;font-weight:bold;'>"
                     f"{date_str}"
@@ -2134,26 +2132,28 @@ class BasePlugin:
                     f"<span style='color:#999;'>{display_type}</span>"
                 )
 
-                # One row per pickup: icon pinned left, text pinned right.
-                # The waste type gets a fixed-width column so the dates line up.
+                # One compact row per pickup, right-aligned like the value of
+                # every other device: the date, then the waste type in a
+                # fixed-width, right-aligned column so the types line up, just
+                # like on the Devices page. No calendar icon and no stretched
+                # row, so the row is only as wide as its text.
                 lines.append(
-                    "<div style='display:flex;align-items:center;"
-                    "justify-content:space-between;white-space:nowrap;'>"
-                    f"{icon_part}"
-                    "<span>"
+                    "<div style='white-space:nowrap;'>"
                     f"{date_cell}"
-                    "<span style='display:inline-block;min-width:5.5em;"
-                    f"text-align:right;'>{icon_cell}</span>"
-                    "</span>"
+                    "<span style='display:inline-block;min-width:5em;"
+                    f"padding-left:0.4em;text-align:right;'>{icon_cell}</span>"
                     "</div>"
                 )
 
-            # One block for the whole list. It fills the right-aligned value
-            # cell of the mobile dashboard, so the icon really sits on the left.
+            # One block for the whole list, with inline styles only, so it
+            # can't restyle any other tile. On the mobile dashboard all devices
+            # of a section share one table, so a wide value here would widen
+            # the value column for every row; short rows avoid that.
             # overflow:hidden keeps it next to the floated device image on the
             # Devices page instead of letting the last lines slide under it.
             text = (
-                "<div style='display:block;overflow:hidden;line-height:1.5;'>"
+                "<div style='display:block;overflow:hidden;"
+                "text-align:right;line-height:1.5;'>"
                 + ''.join(lines)
                 + "</div>"
             )
