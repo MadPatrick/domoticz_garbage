@@ -83,6 +83,26 @@ class StartAndDevicesTest(PluginTestCase):
         self.assertNotIn("<img", text)
         self.assertEqual(Devices[1].Image, 7)
 
+    def test_calendar_layout_is_compact_without_icon(self):
+        # Issue #31: no calendar icon and no stretched flex row, so the value
+        # stays narrow and right-aligned like the other dashboard tiles.
+        self.start()
+        text = Devices[1].sValue
+        self.assertNotIn("&#128197;", text)
+        self.assertNotIn("\U0001F4C5", text)
+        self.assertNotIn("display:flex", text)
+        self.assertNotIn("space-between", text)
+        self.assertNotIn("<style", text)
+        self.assertNotIn("class=", text)
+        self.assertTrue(text.startswith("<div style='display:block;overflow:hidden;text-align:right;"))
+        self.assertEqual(text.count("<div style='white-space:nowrap;'>"), min(4, self.p._show_events))
+
+    def test_calendar_rows_keep_date_before_type(self):
+        self.start()
+        text = Devices[1].sValue
+        self.assertLess(text.index("Vandaag"), text.index("GFT"))
+        self.assertLess(text.index("Morgen"), text.index("PMD"))
+
     def test_fetch_thread_never_touches_devices(self):
         self.start()
         self.assertEqual(Domoticz.OFF_THREAD, [])
