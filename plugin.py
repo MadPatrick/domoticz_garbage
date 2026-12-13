@@ -2134,13 +2134,14 @@ class BasePlugin:
 
                 # One compact row per pickup, right-aligned like the value of
                 # every other device: the date, then the waste type in a
-                # fixed-width column so the types line up. No calendar icon
-                # and no stretched row, so the row is only as wide as its text.
+                # fixed-width, right-aligned column so the types line up, just
+                # like on the Devices page. No calendar icon and no stretched
+                # row, so the row is only as wide as its text.
                 lines.append(
                     "<div style='white-space:nowrap;'>"
                     f"{date_cell}"
                     "<span style='display:inline-block;min-width:5em;"
-                    f"padding-left:0.4em;text-align:left;'>{icon_cell}</span>"
+                    f"padding-left:0.4em;text-align:right;'>{icon_cell}</span>"
                     "</div>"
                 )
 

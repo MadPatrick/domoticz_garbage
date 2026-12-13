@@ -96,6 +96,9 @@ class StartAndDevicesTest(PluginTestCase):
         self.assertNotIn("class=", text)
         self.assertTrue(text.startswith("<div style='display:block;overflow:hidden;text-align:right;"))
         self.assertEqual(text.count("<div style='white-space:nowrap;'>"), min(4, self.p._show_events))
+        # Waste type flush right in its column, the same as the normal layout.
+        self.assertIn("min-width:5em;padding-left:0.4em;text-align:right;'>", text)
+        self.assertNotIn("text-align:left", text)
 
     def test_calendar_rows_keep_date_before_type(self):
         self.start()
