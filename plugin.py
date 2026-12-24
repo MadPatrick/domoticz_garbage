@@ -5,11 +5,11 @@
 # Retrieves garbage pickup schedules and updates a Domoticz Text device.
 
 """
-<plugin key="GarbageCalendar" name="Garbage Calendar" author="MadPatrick" version="1.4.2"
+<plugin key="GarbageCalendar" name="Garbage Calendar" author="MadPatrick" version="1.4.3"
     externallink="https://github.com/MadPatrick/Domoticz_Garbage">
     <description>
         <h2>Garbage Calendar</h2>
-        <p><strong>Version:</strong> 1.4.2</p>
+        <p><strong>Version:</strong> 1.4.3</p>
         <p>Retrieves your waste collection calendar and displays the upcoming collection dates in a Domoticz text device.</p>
         <h3>Configuration</h3>
         <p>Choose the <strong>Provider</strong> that matches your municipality. The <strong>Extra</strong> field's meaning depends on the selected provider:</p>
@@ -119,6 +119,7 @@ import os
 import shutil
 import base64
 import hashlib
+import html
 import datetime
 import urllib.request
 import urllib.parse
@@ -330,19 +331,30 @@ def _log_http_error(msg: str) -> None:
         pass
 
 
-def _http_request(req: urllib.request.Request, timeout: int) -> str:
+def _http_request_status(req: urllib.request.Request, timeout: int) -> Tuple[int, str]:
+    """(HTTP status, body) for *req*. Status 0 means no answer at all
+    (network error, timeout, stopping); the body is then empty."""
     url = req.full_url
     if STOP_EVENT.is_set():
-        return ''
+        return 0, ''
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read().decode('utf-8', errors='replace')
+            return resp.status, resp.read().decode('utf-8', errors='replace')
     except urllib.error.HTTPError as e:
         _log_http_error(f'HTTP {e.code} for {url_for_log(url)}: {e.reason}')
-        return ''
+        try:
+            body = e.read().decode('utf-8', errors='replace')
+        except Exception:
+            body = ''
+        return e.code, body
     except Exception as e:
         _log_http_error(f'Request failed for {url_for_log(url)}: {e}')
-        return ''
+        return 0, ''
+
+
+def _http_request(req: urllib.request.Request, timeout: int) -> str:
+    status, body = _http_request_status(req, timeout)
+    return body if 200 <= status < 300 else ''
 
 
 def http_get(url: str, headers: Optional[Dict] = None, timeout: int = HTTP_TIMEOUT_SECS) -> str:
@@ -843,7 +855,7 @@ class OpzetModule(GarbageModule):
 
     def _get_bag_id(self, hostname: str, zipcode: str, housenr: str, housenrsuf: str) -> str:
         url = f'https://{hostname}/rest/adressen/{zipcode}-{housenr}'
-        self._log(f'GET {redact_url(url, zipcode, housenr)}')
+        self._debug(f'GET {redact_url(url, zipcode, housenr)}')
         raw = http_get(url)
         if not raw or raw.strip().startswith('[]'):
             self._error('Empty or [] address response')
@@ -1177,7 +1189,7 @@ class BurgerportaalModule(GarbageModule):
             return []
 
         url = f'{self._GCF_BASE}/organisations/{org_id}/address?zipcode={zipcode.upper()}&housenumber={thnr}'
-        self._log(f'GET {redact_url(url)}')
+        self._debug(f'GET {redact_url(url)}')
         raw = http_get(url, headers={'authorization': id_token})
         try:
             adata = json.loads(raw)
@@ -1260,19 +1272,30 @@ class BurgerportaalModule(GarbageModule):
     def _refresh_id_token(self, refresh_token):
         url = f'https://securetoken.googleapis.com/v1/token?key={self._FIREBASE_KEY}'
         post_data = f'grant_type=refresh_token&refresh_token={urllib.parse.quote(refresh_token)}'.encode()
-        raw = http_post(url, post_data,
-                        headers={'Content-Type': 'application/x-www-form-urlencoded'})
+        req = urllib.request.Request(
+            url, data=post_data, method='POST',
+            headers={**DEFAULT_HEADERS, 'Content-Type': 'application/x-www-form-urlencoded'},
+        )
+        status, raw = _http_request_status(req, HTTP_TIMEOUT_SECS)
+        if status == 0 or status >= 500:
+            # No answer or a server problem: keep the stored token and try
+            # again on the next fetch instead of signing up a new user.
+            self._debug(f'Token refresh failed (status {status}), keeping the stored token')
+            return ''
+        if status != 200:
+            # 400/401/403: Firebase refused the refresh token itself.
+            self._log('Stored Burgerportaal token was refused, signing in again')
+            return self._signup_and_get_token()
         try:
             data = json.loads(raw)
-            if not isinstance(data, dict):
-                return self._signup_and_get_token()
-            id_token = data.get('id_token', '')
-            new_refresh = data.get('refresh_token', '')
-            if new_refresh:
-                self._save_refresh_token(new_refresh)
-            return id_token if id_token else self._signup_and_get_token()
         except json.JSONDecodeError:
-            return self._signup_and_get_token()
+            return ''
+        if not isinstance(data, dict):
+            return ''
+        new_refresh = data.get('refresh_token', '')
+        if new_refresh:
+            self._save_refresh_token(new_refresh)
+        return data.get('id_token', '')
 
 
 # --------------------------------------------------------------------------------------------
@@ -1693,7 +1716,7 @@ class HvcGroepModule(OpzetApiModule):
         if housenrsuf:
             addr += f':{housenrsuf}'
         url = f'https://{hostname}/adressen/{addr}'
-        self._log(f'GET {redact_url(url, zipcode, housenr, housenrsuf)}')
+        self._debug(f'GET {redact_url(url, zipcode, housenr, housenrsuf)}')
         raw = http_get(url)
         if not raw or raw.strip().startswith('[]'):
             self._error('Empty or [] address response - check Zipcode, Housenr and Suffix')
@@ -1812,9 +1835,11 @@ class BasePlugin:
             Domoticz.Log('Debug logging enabled')
 
         module_key = self._param('Provider', '2')
-        self._zipcode = self._param('Zipcode')
-        self._housenr = self._param('HouseNumber')
-        self._housenrsuf = self._param('Suffix')
+        # A postcode typed as '1234 AB' would put a space in the request URL,
+        # which urllib refuses (InvalidURL), so normalise it to '1234AB'.
+        self._zipcode = self._param('Zipcode').replace(' ', '').upper()
+        self._housenr = self._param('HouseNumber').replace(' ', '')
+        self._housenrsuf = self._param('Suffix').replace(' ', '')
         self._extra = self._param('ExtraValue')
         if module_key == '11':
             # Former separate "rmn" provider: Burgerportaal with BPName rmn.
@@ -1976,7 +2001,9 @@ class BasePlugin:
         if self.imageID < 0:
             return
         for unit in (self.UNIT_TEXT, self.UNIT_NOTIFY):
-            if unit in Devices and Devices[unit].Image != self.imageID:
+            # Only devices that still have the default icon (0): an icon the
+            # user picked is kept.
+            if unit in Devices and Devices[unit].Image == 0:
                 Devices[unit].Update(nValue=Devices[unit].nValue,
                                      sValue=Devices[unit].sValue,
                                      Image=self.imageID)
@@ -2118,6 +2145,7 @@ class BasePlugin:
                 else:
                     date_str = format_date(r['date'])
                 display_type = apply_type_alias(r['type'])
+                date_str = html.escape(date_str)
 
                 date_cell = (
                     "<span style='color:#969696;font-weight:bold;'>"
@@ -2129,7 +2157,7 @@ class BasePlugin:
                 # tags from a Text device, so provider icons can't be shown.
                 icon_cell = WASTE_ICONS.get(
                     display_type,
-                    f"<span style='color:#999;'>{display_type}</span>"
+                    f"<span style='color:#999;'>{html.escape(display_type)}</span>"
                 )
 
                 # One compact row per pickup, right-aligned like the value of
@@ -2223,15 +2251,19 @@ class BasePlugin:
 
         today_types = self._types_on(future, today)
         tomorrow_types = self._types_on(future, tomorrow)
+        today_html = html.escape(today_types)
+        tomorrow_html = html.escape(tomorrow_types)
 
         # Emoji variant
         ICON = "<span style='font-size:1.5em;'>&#x267B;&#xFE0F;</span>"
 
         notify_text = ''
         if today_types and current_minutes < self._today_to_min:
-            notify_text = f"{ICON} <span style='color:white;'>{self._label_today} : </span> {today_types}"
+            notify_text = (f"{ICON} <span style='color:#969696;'>{html.escape(self._label_today)} : </span> "
+                           f"{today_html}")
         elif tomorrow_types and current_minutes >= self._tomorrow_until_min:
-            notify_text = f"{ICON} <span style='color:white;'>{self._label_tomorrow} : </span> {tomorrow_types}"
+            notify_text = (f"{ICON} <span style='color:#969696;'>{html.escape(self._label_tomorrow)} : </span> "
+                           f"{tomorrow_html}")
 
         if self.UNIT_NOTIFY not in Devices:
             self._create_notify_device()

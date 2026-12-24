@@ -72,7 +72,7 @@ These parameters are set in the Domoticz hardware setup UI:
 |---|---|---|
 | **Provider** | Data source / waste provider (see [Supported modules](#supported-modules)) | `2` |
 | **Extra** | Provider-specific extra value (see [Module-specific notes](#module-specific-notes)) | *(empty)* |
-| **Zipcode** | Your postal code (e.g. `1234AB`) | *(empty)* |
+| **Zipcode** | Your postal code (e.g. `1234AB`; a space, as in `1234 AB`, is removed) | *(empty)* |
 | **House number** | House number | *(empty)* |
 | **Suffix** | House number addition (e.g. `A`, `bis`) | *(empty)* |
 | **Notification** | Send a push/e-mail notification on pickup days (`Yes` / `No`) | `No` |
