@@ -162,6 +162,15 @@ class ProviderSettingsTest(PluginTestCase):
         self.assertEqual(self.p._housenr, "")
 
 
+    def test_postcode_with_space_is_normalised(self):
+        calls = []
+        self.plugin.MODULES['15'].fetch = lambda *args: calls.append(args) or []
+        builtins.Parameters.update({"Zipcode": "1234 ab", "HouseNumber": " 5", "Suffix": " A"})
+        self.plugin.onStart()
+        self.p._thread.join(5)
+        self.assertEqual(calls, [("1234AB", "5", "A", self.csv)])
+
+
 class ContainerAndNotificationTest(PluginTestCase):
 
     def test_two_types_tomorrow_are_combined(self):
@@ -171,6 +180,22 @@ class ContainerAndNotificationTest(PluginTestCase):
         self.plugin.onHeartbeat()
         self.assertIn("PMD + Papier", Devices[2].sValue)
 
+    def test_waste_types_are_escaped(self):
+        self.write_csv([(0, "Grof & <Vuil>"), (1, "Grof & <Vuil>")])
+        self.start()
+        self.p._tomorrow_until_min = 0
+        self.plugin.onHeartbeat()
+        self.assertIn("Grof &amp; &lt;Vuil&gt;", Devices[1].sValue)
+        self.assertNotIn("<Vuil>", Devices[1].sValue)
+        self.assertNotIn("<Vuil>", Devices[2].sValue)
+
+    def test_container_text_is_not_white(self):
+        self.start()
+        self.p._today_to_min = 24 * 60
+        self.plugin.onHeartbeat()
+        self.assertIn("Vandaag", Devices[2].sValue)
+        self.assertNotIn("color:white", Devices[2].sValue)
+
     def test_notification_sent_once_per_day(self):
         self.start()
         self.p._notify_time_min = 0
@@ -178,6 +203,19 @@ class ContainerAndNotificationTest(PluginTestCase):
         self.plugin.onHeartbeat()
         self.assertEqual(len(Domoticz.NOTIFICATIONS), 1)
         self.assertEqual(Domoticz.NOTIFICATIONS[0]["Subject"], "Vandaag: GFT")
+
+
+class IconTest(PluginTestCase):
+
+    def test_icon_chosen_by_user_is_kept(self):
+        self.start()
+        self.plugin.onStop()
+        Devices[1].Image = 42   # picked by the user in Domoticz
+        plugin2 = load_plugin(self.folder)
+        plugin2.onStart()
+        plugin2._plugin._thread.join(5)
+        self.assertEqual(Devices[1].Image, 42)
+        plugin2.onStop()
 
 
 class HelperTest(unittest.TestCase):
@@ -259,6 +297,52 @@ class HelperTest(unittest.TestCase):
         finally:
             self.m.http_get = original
         self.assertEqual(result, [{"type": "GFT", "date": TODAY + datetime.timedelta(days=2)}])
+
+    def test_pickups_around_new_year_are_not_doubled(self):
+        # Issue #37: HVC also returns the first weeks of next year in this
+        # year's calendar, so both years hold the same pickup.
+        day = (TODAY + datetime.timedelta(days=2)).isoformat()
+
+        def fake_get(url, headers=None, timeout=0):
+            if "/rest/adressen/1234AB-5" in url:
+                return json.dumps([{"bagId": "0123"}])
+            if url.endswith("/afvalstromen"):
+                return json.dumps([{"id": 1, "title": "GFT"}])
+            if "/kalender/" in url:
+                return json.dumps([{"afvalstroom_id": 1, "ophaaldatum": day}])
+            return ""
+
+        original = self.m.http_get
+        self.m.http_get = fake_get
+        try:
+            result = self.m.OpzetApiModule().fetch("1234AB", "5", "", "host.example")
+        finally:
+            self.m.http_get = original
+        self.assertEqual(len(result), 1)
+
+    def _burgerportaal_refresh(self, status, body):
+        module = self.m.BurgerportaalModule(token_file=os.path.join(self.folder, "token.txt"))
+        signups = []
+        module._signup_and_get_token = lambda: signups.append(1) or "new-id"
+        original = self.m._http_request_status
+        self.m._http_request_status = lambda req, timeout: (status, body)
+        try:
+            token = module._refresh_id_token("x" * 250)
+        finally:
+            self.m._http_request_status = original
+        return token, signups
+
+    def test_burgerportaal_keeps_token_on_network_error(self):
+        self.assertEqual(self._burgerportaal_refresh(0, ""), ("", []))
+        self.assertEqual(self._burgerportaal_refresh(503, ""), ("", []))
+
+    def test_burgerportaal_signs_in_again_when_token_is_refused(self):
+        self.assertEqual(self._burgerportaal_refresh(400, '{"error": {"message": "INVALID_REFRESH_TOKEN"}}'),
+                         ("new-id", [1]))
+
+    def test_burgerportaal_refresh_ok(self):
+        token, signups = self._burgerportaal_refresh(200, '{"id_token": "abc", "refresh_token": "' + "r" * 250 + '"}')
+        self.assertEqual((token, signups), ("abc", []))
 
     def test_every_provider_is_registered(self):
         # 11 (rmn) is an alias of 10, handled in onStart.
