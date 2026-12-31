@@ -344,6 +344,40 @@ class HelperTest(unittest.TestCase):
         token, signups = self._burgerportaal_refresh(200, '{"id_token": "abc", "refresh_token": "' + "r" * 250 + '"}')
         self.assertEqual((token, signups), ("abc", []))
 
+    def test_reinis_without_link_starts_anonymous_session(self):
+        day = (TODAY + datetime.timedelta(days=2)).strftime("%Y%m%d")
+        ical = ("BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART;VALUE=DATE:" + day +
+                "\nSUMMARY:GFT inzameling\nEND:VEVENT\nEND:VCALENDAR\n")
+        calls = []
+        module = self.m.ReinisModule()
+
+        def fake_session_get(opener, url, data=None, headers=None):
+            calls.append((url, data, headers))
+            if url.endswith("/postcode") and data is None:
+                return '<script src="/_next/static/chunks/abc.js"></script>'
+            if url.endswith("/abc.js"):
+                return ('let t=(0,r.createServerReference)("40e9e910c92ad2df3a6e7323c73dc0a3658eb0fb12",'
+                        'r.callServer,void 0,r.findSourceMapURL,"ensureAnonSessionAction");')
+            if url.endswith("/postcode"):
+                return "0:{}"
+            if "/addresses/lookup" in url:
+                return json.dumps({"ok": True, "data": {"address": {"id": "addr-1"}}})
+            if "/ical-subscription" in url:
+                return json.dumps({"ok": True, "data": {"url": "https://reinis.example/ical/addr-1?token=x"}})
+            return ""
+
+        module._session_get = fake_session_get
+        original = self.m.http_get
+        self.m.http_get = lambda url, headers=None, timeout=0: ical
+        try:
+            result = module.fetch("3221 lw", "18", "", "")
+        finally:
+            self.m.http_get = original
+        self.assertEqual([r["type"] for r in result], ["GFT"])
+        action = [c for c in calls if c[1] is not None][0]
+        self.assertEqual(action[2]["Next-Action"], "40e9e910c92ad2df3a6e7323c73dc0a3658eb0fb12")
+        self.assertEqual(json.loads(action[1]), [{"postcode": "3221LW", "huisnummer": "18", "toev": ""}])
+
     def test_every_provider_is_registered(self):
         # 11 (rmn) is an alias of 10, handled in onStart.
         expected = [str(i) for i in range(1, 19) if i != 11]

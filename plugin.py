@@ -45,7 +45,7 @@
             </tr>
             <tr>
                 <td style="padding:3px 16px 3px 0;">reinis</td>
-                <td style="padding:3px 0;">calendar link from reinis.nl/kalender (Toevoegen aan agenda &gt; Link kopi&#235;ren)</td>
+                <td style="padding:3px 0;">leave empty (optional: calendar link from reinis.nl/kalender, Toevoegen aan agenda &gt; Link kopi&#235;ren)</td>
             </tr>
             <tr>
                 <td style="padding:3px 16px 3px 0;">mijnafvalwijzer / mijnafvalwijzer_api</td>
@@ -1573,21 +1573,32 @@ class ReinisModule(GarbageModule):
     """Reinis (Voorne aan Zee, Nissewaard, ...).
 
     Reinis replaced its Opzet-based site in 2026 with a new platform
-    (Scoop). The old /adressen/<postcode>:<huisnr> endpoint now returns 404.
+    (Scoop, a Next.js site). The old /adressen/<postcode>:<huisnr> endpoint
+    now returns 404.
 
-    New flow:
-      1. GET  /api/proxy/addresses/lookup?postcode=..&huisnummer=..&toevoeging=..
-         (public)  -> data.address.id
-      2. GET  /api/proxy/pickups/ical-subscription?addressId=<id>
-         (needs the site's session cookie)  -> data.url  (tokenised iCal feed)
-      3. GET  <iCal feed>  (public, token in the URL)
+    Flow (no user action needed, only Zipcode and House number):
+      1. GET  /postcode  and the JS chunks it loads, to find the id of the
+         Next.js server action "ensureAnonSessionAction". The id changes
+         when Reinis deploys a new build, so it is looked up every time.
+      2. POST /postcode  with header Next-Action: <id> and body
+         [{"postcode":..,"huisnummer":..,"toev":..}]  -> sets the anonymous
+         session cookies (scoop_at, scoop_rt), bound to that address.
+      3. GET  /api/proxy/addresses/lookup?postcode=..&huisnummer=..&toevoeging=..
+         -> data.address.id
+      4. GET  /api/proxy/pickups/ical-subscription?addressId=<id>
+         (needs the session cookie)  -> data.url  (tokenised iCal feed)
+      5. GET  <iCal feed>  (public, token in the URL)
 
-    Step 2 is tried with a cookie session. If Reinis refuses it, paste the
-    "Abonnementslink" from reinis.nl/kalender -> "Toevoegen aan agenda" into
-    the Extra field; the plugin then reads that iCal feed directly.
+    If this ever fails, the "Abonnementslink" from reinis.nl/kalender ->
+    "Toevoegen aan agenda" can still be pasted in the Extra field; the plugin
+    then reads that iCal feed directly.
     """
     name = 'Reinis'
     _BASE = 'https://reinis.nl'
+    _ACTION_NAME = 'ensureAnonSessionAction'
+    _ACTION_RE = re.compile(
+        r'createServerReference\)\("([0-9a-f]{20,})"[^)]{0,200}?"ensureAnonSessionAction"')
+    _CHUNK_RE = re.compile(r'/_next/static/chunks/[A-Za-z0-9_.~-]+\.js')
 
     def __init__(self) -> None:
         super().__init__()
@@ -1600,10 +1611,14 @@ class ReinisModule(GarbageModule):
         jar = http.cookiejar.CookieJar()
         return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
 
-    def _session_get(self, opener, url: str) -> str:
+    def _session_get(self, opener, url: str, data: Optional[bytes] = None,
+                     headers: Optional[Dict] = None) -> str:
         if STOP_EVENT.is_set():
             return ''
-        req = urllib.request.Request(url, headers={**DEFAULT_HEADERS, 'Accept': 'application/json, text/html'})
+        req = urllib.request.Request(
+            url, data=data,
+            headers={**DEFAULT_HEADERS, 'Accept': 'application/json, text/html', **(headers or {})},
+            method='POST' if data is not None else 'GET')
         try:
             with opener.open(req, timeout=HTTP_TIMEOUT_SECS) as resp:
                 return resp.read().decode('utf-8', errors='replace')
@@ -1613,6 +1628,34 @@ class ReinisModule(GarbageModule):
         except Exception as e:
             self._debug(f'Request failed for {url.split("?")[0]}: {e}')
             return ''
+
+    def _find_session_action_id(self, opener) -> str:
+        page = self._session_get(opener, f'{self._BASE}/postcode')
+        m = self._ACTION_RE.search(page)
+        if m:
+            return m.group(1)
+        for chunk in dict.fromkeys(self._CHUNK_RE.findall(page)):
+            js = self._session_get(opener, self._BASE + chunk)
+            if self._ACTION_NAME in js:
+                m = self._ACTION_RE.search(js)
+                if m:
+                    return m.group(1)
+        return ''
+
+    def _start_session(self, opener, zipcode: str, housenr: str, housenrsuf: str) -> bool:
+        action_id = self._find_session_action_id(opener)
+        if not action_id:
+            self._debug('Reinis session action not found on /postcode')
+            return False
+        self._debug(f'Reinis session action: {action_id}')
+        args = {'postcode': zipcode.replace(' ', '').upper(), 'huisnummer': housenr, 'toev': housenrsuf or ''}
+        self._session_get(
+            opener, f'{self._BASE}/postcode',
+            data=json.dumps([args]).encode('utf-8'),
+            headers={'Next-Action': action_id, 'Accept': 'text/x-component',
+                     'Content-Type': 'text/plain;charset=UTF-8'},
+        )
+        return True
 
     def _lookup_address_id(self, opener, zipcode: str, housenr: str, housenrsuf: str) -> str:
         query = urllib.parse.urlencode({
@@ -1645,8 +1688,8 @@ class ReinisModule(GarbageModule):
 
     def _resolve_ical_url(self, zipcode: str, housenr: str, housenrsuf: str) -> str:
         opener = self._session_opener()
-        # Load the site first so it can set its session cookie.
-        self._session_get(opener, f'{self._BASE}/kalender')
+        # Start an anonymous session for this address (sets the session cookie).
+        self._start_session(opener, zipcode, housenr, housenrsuf)
         address_id = self._lookup_address_id(opener, zipcode, housenr, housenrsuf)
         if not address_id:
             return ''
@@ -1663,9 +1706,9 @@ class ReinisModule(GarbageModule):
         url = data.get('url', '') if isinstance(data, dict) else ''
         if not url:
             self._error(
-                'Reinis requires a one-time manual setup: open reinis.nl/kalender, enter your address, '
-                'click "Toevoegen aan agenda" -> "Link kopiëren" and paste that link in the Extra field '
-                '(the link does not expire).'
+                'Could not get the Reinis calendar link automatically. As a workaround: open '
+                'reinis.nl/kalender, enter your address, click "Toevoegen aan agenda" -> "Link kopiëren" '
+                'and paste that link in the Extra field (the link does not expire).'
             )
         return url
 
