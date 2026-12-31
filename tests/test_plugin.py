@@ -344,6 +344,36 @@ class HelperTest(unittest.TestCase):
         token, signups = self._burgerportaal_refresh(200, '{"id_token": "abc", "refresh_token": "' + "r" * 250 + '"}')
         self.assertEqual((token, signups), ("abc", []))
 
+    def test_burgerportaal_utrecht_calendar(self):
+        module = self.m.BurgerportaalModule(token_file=os.path.join(self.folder, "token.txt"))
+        module._get_id_token = lambda: "id"
+        future = (datetime.date.today() + datetime.timedelta(days=3)).isoformat()
+        urls = []
+
+        def fake_get(url, headers=None, timeout=None):
+            urls.append(url)
+            if url.endswith("/calendar"):
+                return '[{"fraction": "GFT+E", "collectionDate": "%sT00:00:00Z"}]' % future
+            return '[{"addressId": "42"}]'
+
+        original = self.m.http_get
+        self.m.http_get = fake_get
+        try:
+            result = module.fetch("3581GG", "7", "", " Utrecht ")
+        finally:
+            self.m.http_get = original
+        self.assertTrue(all("/organisations/452048812597339479/" in u for u in urls))
+        self.assertEqual([r["type"] for r in result], ["GFT+E"])
+
+    def test_burgerportaal_alias_and_unknown_name(self):
+        module = self.m.BurgerportaalModule(token_file=os.path.join(self.folder, "token.txt"))
+        seen = []
+        module._fetch_for_org = lambda z, h, s, org: seen.append(org) or []
+        module.fetch("1234AB", "1", "", "afvalbeheer")
+        self.assertEqual(seen, ["138204213564933497"])
+        self.assertEqual(module.fetch("1234AB", "1", "", "nowhere"), [])
+        self.assertEqual(seen, ["138204213564933497"])
+
     def test_every_provider_is_registered(self):
         # 11 (rmn) is an alias of 10, handled in onStart.
         expected = [str(i) for i in range(1, 19) if i != 11]

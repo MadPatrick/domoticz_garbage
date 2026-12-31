@@ -5,11 +5,11 @@
 # Retrieves garbage pickup schedules and updates a Domoticz Text device.
 
 """
-<plugin key="GarbageCalendar" name="Garbage Calendar" author="MadPatrick" version="1.4.3"
+<plugin key="GarbageCalendar" name="Garbage Calendar" author="MadPatrick" version="1.5.0"
     externallink="https://github.com/MadPatrick/Domoticz_Garbage">
     <description>
         <h2>Garbage Calendar</h2>
-        <p><strong>Version:</strong> 1.4.3</p>
+        <p><strong>Version:</strong> 1.5.0</p>
         <p>Retrieves your waste collection calendar and displays the upcoming collection dates in a Domoticz text device.</p>
         <h3>Configuration</h3>
         <p>Choose the <strong>Provider</strong> that matches your municipality. The <strong>Extra</strong> field's meaning depends on the selected provider:</p>
@@ -33,7 +33,7 @@
             </tr>
             <tr>
                 <td style="padding:3px 16px 3px 0;">burgerportaal</td>
-                <td style="padding:3px 0;">BPName (assen / bar / rmn)</td>
+                <td style="padding:3px 0;">BPName (assen / bar / bat / breda / groningen / rmn / utrecht)</td>
             </tr>
             <tr>
                 <td style="padding:3px 16px 3px 0;">csv_file</td>
@@ -1163,9 +1163,18 @@ class BurgerportaalModule(GarbageModule):
     # not add any real protection, since it's already public in that client.
     _FIREBASE_KEY = 'AIzaSyA6NkRqJypTfP-cjWzrZNFJzPUbBaGjOdk'
     _BP_CODES: Dict[str, str] = {
-        'assen': '138204213565303512',
-        'bar':   '138204213564933497',
-        'rmn':   '138204213564933597',
+        'assen':     '138204213565303512',
+        'bar':       '138204213564933497',
+        'bat':       '452048812597339353',
+        'breda':     '452048812597352613',
+        'groningen': '452048812597326549',
+        'rmn':       '138204213564933597',
+        'utrecht':   '452048812597339479',
+    }
+    # Other names that people use for the same organisation.
+    _BP_ALIASES: Dict[str, str] = {
+        'afvalbeheer': 'bar',
+        'tilburg':     'bat',
     }
     _GCF_BASE = 'https://europe-west3-burgerportaal-production.cloudfunctions.net/exposed'
 
@@ -1175,8 +1184,9 @@ class BurgerportaalModule(GarbageModule):
 
     def fetch(self, zipcode, housenr, housenrsuf, extra):
         bp_name = extra.strip().lower()
+        bp_name = self._BP_ALIASES.get(bp_name, bp_name)
         if bp_name not in self._BP_CODES:
-            self._error(f'BPName "{bp_name}" not supported. Use: assen / bar / rmn')
+            self._error(f'BPName "{bp_name}" not supported. Use: {" / ".join(sorted(self._BP_CODES))}')
             return []
         org_id = self._BP_CODES[bp_name]
         return self._fetch_for_org(zipcode, housenr, housenrsuf, org_id)

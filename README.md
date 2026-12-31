@@ -116,7 +116,7 @@ Pickup dates are always displayed in the format **`wd dd mmm`** (e.g. `ma 07 apr
 | `7` – opzet_api | **Required.** Hostname |
 | `18` – hvc_api | Leave empty (uses `inzamelkalender.hvcgroep.nl`) |
 | `8` – recycleapp-be | **Required.** Street name |
-| `10` – burgerportaal | **Required.** BPName: `assen`, `bar`, or `rmn` |
+| `10` – burgerportaal | **Required.** BPName: `assen`, `bar` (Barendrecht/Albrandswaard/Ridderkerk), `bat` (Tilburg), `breda`, `groningen`, `rmn` or `utrecht` |
 | `15` – csv_file | **Required.** Full path to the local CSV file |
 | `16` – afvalinfo | **Required.** Municipality name (e.g. `sliedrecht`, `papendrecht`) |
 | `17` – reinis | **Required (one-time).** Calendar link: open reinis.nl/kalender, enter your address, click **Toevoegen aan agenda** → **Link kopiëren** and paste the link here. The link does not expire. |
@@ -137,7 +137,7 @@ Pickup dates are always displayed in the format **`wd dd mmm`** (e.g. `ma 07 apr
 | 7 | opzet_api | Opzet REST API | 🇳🇱 NL |
 | 8 | recycleapp-be | RecycleApp REST API | 🇧🇪 BE |
 | 9 | omrin | Omrin API (requires `cryptography`) | 🇳🇱 NL |
-| 10 | burgerportaal | Firebase-based portal | 🇳🇱 NL |
+| 10 | burgerportaal | Burgerportaal (Utrecht, Assen, Breda, Groningen, BAT, BAR, RMN) | 🇳🇱 NL |
 | 11 | rmn | Same as 10 with BPName `rmn` (kept so existing setups keep working) | 🇳🇱 NL |
 | 12 | deafvalapp | De Afval App | 🇳🇱 NL |
 | 13 | zuidlimburg | ZuidLimburg HTML scraping | 🇳🇱 NL |
